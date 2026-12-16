@@ -11,7 +11,7 @@ import { savePartialPhysique, submitPhysiqueForm } from "./actions";
 export const metadata: Metadata = {
   title: "EP Coaching · Avant ton audit stratégique",
   description:
-    "Réponds à quelques questions avant de réserver ton audit stratégique offert avec Emmanuel Santamaria Sanchéz, coach EP Coaching.",
+    "Réponds à quelques questions avant de réserver ton Audit Stratégique (30 min, sans frais) avec Emmanuel Santamaria Sanchéz, coach EP Coaching.",
 };
 
 const questions: Question[] = [
