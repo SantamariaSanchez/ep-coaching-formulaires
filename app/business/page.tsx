@@ -6,5 +6,5 @@ import { redirect } from "next/navigation";
 // logiciel EP Coaching, sans prise de rendez-vous. L'URL est conservée
 // en redirection pour ne casser aucun ancien lien partagé.
 export default function BusinessPage() {
-  redirect("https://santamariasanchez.github.io/EPCoaching/business/");
+  redirect("https://santamariasanchez.github.io/EPCoaching/");
 }
