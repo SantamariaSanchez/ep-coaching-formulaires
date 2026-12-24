@@ -9,63 +9,31 @@ export type Question =
       label: string;
       helper?: string;
       options: { value: string; label: string }[];
-      // Critère d'exclusion explicite (ajouté 2026-09-01, TODO Notion #15,
-      // TCA) : si la réponse choisie est dans ce tableau, le wizard
-      // s'arrête immédiatement sur un écran dédié (exitScreen) au lieu de
-      // continuer normalement — jamais pour un simple aiguillage
-      // commercial, uniquement quand poursuivre vers l'appel/la vente
-      // serait inapproprié. Rien n'est envoyé à Supabase dans ce cas :
-      // une divulgation médicale est une donnée sensible (RGPD art. 9),
-      // ne pas la stocker du tout est plus sûr que la stocker avec
-      // précaution.
+      // Réponse qui arrête le parcours sur un écran dédié (trouble alimentaire) :
+      // jamais pour trier commercialement. Rien n'est envoyé dans ce cas, une
+      // information médicale est une donnée sensible (RGPD, art. 9).
       exitOn?: string[];
       exitScreen?: { title: string; body: string };
     }
-  | { type: "text"; id: string; label: string; placeholder?: string; helper?: string }
   | { type: "textarea"; id: string; label: string; placeholder?: string; helper?: string }
-  | { type: "tel"; id: string; label: string; placeholder?: string; helper?: string }
-  | { type: "email"; id: string; label: string; placeholder?: string; helper?: string; optional?: boolean };
+  | { type: "contact"; id: "contact"; label: string; helper?: string };
 
 export type Answers = Record<string, string>;
-
-// Compte Instagram du fondateur : @santamariasanchezep_ (le même sur
-// Threads). Affiché sur l'écran d'intro, de succès ET d'erreur.
-function Footer() {
-  return (
-    <a
-      href="https://www.instagram.com/santamariasanchezep_/"
-      target="_blank"
-      rel="noopener noreferrer"
-      className="mt-12 text-xs font-medium text-blanc-casse/40 transition-colors hover:text-blanc-casse/70"
-    >
-      @santamariasanchezep_
-    </a>
-  );
-}
-
 type SubmitResult = { ok: true } | { ok: false; error: string };
 
-// Construit le lien Calendly pre-rempli (prompt 14/15, section 1.3) : nom
-// et email transmis via les parametres reconnus par Calendly, plus un
-// utm_campaign pour que Santamaria sache d'un coup d'oeil, dans les
-// details de la reservation, si l'appel vient du parcours physique ou
-// business (un seul evenement Calendly actif a la fois sur ce plan, voir
-// README pour le detail complet de cette contrainte), c'est le "champ
-// transmis dans les donnees" explicitement permis par le prompt en
-// alternative a deux evenements distincts.
+// Calendly pré-rempli : nom et email dans les paramètres qu'il reconnaît, et
+// l'origine dans utm_campaign.
 function buildCalendlyUrl(base: string, campaignTag: string, answers: Answers) {
   const url = new URL(base);
-  const fullName = [answers.prenom, answers.nom].filter(Boolean).join(" ").trim();
-  if (fullName) url.searchParams.set("name", fullName);
+  const name = [answers.prenom, answers.nom].filter(Boolean).join(" ").trim();
+  if (name) url.searchParams.set("name", name);
   if (answers.email) url.searchParams.set("email", answers.email);
   url.searchParams.set("utm_campaign", campaignTag);
   return url.toString();
 }
 
-// Pré-remplissage depuis l'appli (un membre qui vient de créer son compte
-// n'a pas à retaper ses coordonnées). Passées dans le fragment d'URL
-// (#prenom=...&email=...), jamais dans la requête : un fragment n'est envoyé
-// à aucun serveur et n'apparaît dans aucun journal.
+// Coordonnées déjà données dans l'appli, passées dans le fragment d'URL
+// (#prenom=...) : un fragment n'est envoyé à aucun serveur.
 const PREFILL_KEYS = ["prenom", "nom", "email", "telephone"] as const;
 
 export function parsePrefill(hash: string): Answers {
@@ -78,276 +46,153 @@ export function parsePrefill(hash: string): Answers {
   return out;
 }
 
+const CONTACT = [
+  { key: "prenom", label: "Ton prénom", type: "text", auto: "given-name" },
+  { key: "email", label: "Ton email", type: "email", auto: "email" },
+  { key: "telephone", label: "Ton numéro", type: "tel", auto: "tel" },
+] as const;
+
+const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
+
+function Shell({ progress, onBack, children, foot }: { progress?: number; onBack?: () => void; children: React.ReactNode; foot?: React.ReactNode }) {
+  return (
+    <div className="f">
+      <header className="f-top">
+        <button type="button" className="f-back" onClick={onBack} hidden={!onBack} aria-label="Question précédente">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.webp" alt="EP Coaching" />
+        {progress !== undefined && <div className="f-bar" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Avancement"><i style={{ width: `${progress * 100}%` }} /></div>}
+      </header>
+      <main className="f-main">{children}</main>
+      {foot && <div className="f-foot">{foot}</div>}
+    </div>
+  );
+}
+
 export default function Wizard({
-  intro,
-  questions,
-  onSubmit,
-  onPartial,
-  successTitle,
-  successBody,
-  calendlyUrl,
-  campaignTag,
+  intro, questions, onSubmit, successTitle, successBody, calendlyUrl, campaignTag,
 }: {
-  intro: { eyebrow: string; title: string; body: string };
+  intro: { title: string; body: string };
   questions: Question[];
-  onSubmit: (answers: Answers, draftId?: string | null) => Promise<SubmitResult>;
-  /** Garde les réponses dès que le téléphone est donné (candidature commencée). */
-  onPartial?: (answers: Answers, draftId?: string | null) => Promise<{ id?: string }>;
+  onSubmit: (answers: Answers) => Promise<SubmitResult>;
   successTitle: string;
   successBody: string;
   calendlyUrl: string;
   campaignTag: string;
 }) {
-  const [started, setStarted] = useState(false);
-  const [stepIndex, setStepIndex] = useState(0);
-  const [answers, setAnswers] = useState<Answers>(() =>
-    typeof window === "undefined" ? {} : parsePrefill(window.location.hash)
-  );
-  const [submitState, setSubmitState] = useState<"idle" | "done" | "error" | "excluded">("idle");
+  const [step, setStep] = useState(-1);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [state, setState] = useState<"idle" | "done" | "error" | "excluded">("idle");
   const [exitScreen, setExitScreen] = useState<{ title: string; body: string } | null>(null);
   const [isPending, startTransition] = useTransition();
-  const [draftId, setDraftId] = useState<string | null>(null);
 
-  const total = questions.length;
-  const current = questions[stepIndex];
-  const value = current ? answers[current.id] ?? "" : "";
+  const q = questions[step];
+  const calendly = useMemo(() => buildCalendlyUrl(calendlyUrl, campaignTag, answers), [calendlyUrl, campaignTag, answers]);
+  const set = (id: string, v: string) => setAnswers((a) => ({ ...a, [id]: v }));
 
-  const isOptional = current?.type === "email" && current.optional;
-  const canAdvance = isOptional || value.trim().length > 0;
-
-  const prefilledCalendlyUrl = useMemo(
-    () => buildCalendlyUrl(calendlyUrl, campaignTag, answers),
-    [calendlyUrl, campaignTag, answers]
-  );
-
-  function setValue(id: string, v: string) {
-    setAnswers((prev) => ({ ...prev, [id]: v }));
+  function start() {
+    // Lu au clic : au premier rendu, le serveur ne connaît pas le fragment.
+    setAnswers((a) => ({ ...parsePrefill(window.location.hash), ...a }));
+    setStep(0);
   }
 
-  function goNext() {
-    if (!canAdvance) return;
-    if (current?.type === "choice" && current.exitOn?.includes(value)) {
-      setExitScreen(current.exitScreen ?? null);
-      setSubmitState("excluded");
-      return;
-    }
-    if (stepIndex < total - 1) {
-      // Téléphone donné (ou étape suivante) : la candidature est gardée même
-      // si la personne s'arrête avant la fin. En arrière-plan, sans bloquer.
-      if (onPartial && answers.telephone?.trim() && (current?.id === "telephone" || draftId)) {
-        const snapshot = answers;
-        void onPartial(snapshot, draftId).then((r) => { if (r.id) setDraftId(r.id); }).catch(() => {});
-      }
-      setStepIndex((i) => i + 1);
-      return;
-    }
-    // Derniere question : on soumet.
+  function send() {
     startTransition(async () => {
-      const result = await onSubmit(answers, draftId);
-      setSubmitState(result.ok ? "done" : "error");
+      const result = await onSubmit(answers);
+      setState(result.ok ? "done" : "error");
     });
   }
 
-  function goBack() {
-    if (stepIndex === 0) return;
-    setStepIndex((i) => i - 1);
+  function choose(value: string) {
+    if (q?.type !== "choice") return;
+    set(q.id, value);
+    if (q.exitOn?.includes(value)) {
+      setExitScreen(q.exitScreen ?? null);
+      setState("excluded");
+      return;
+    }
+    // Le temps de voir son choix se cocher, puis la suite arrive toute seule.
+    const at = step;
+    setTimeout(() => setStep((s) => (s === at ? s + 1 : s)), 180);
   }
 
-  if (!started) {
+  if (step < 0) {
     return (
-      <div className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-6 py-16 text-center">
-        <span className="diamond mb-6" aria-hidden="true" />
-        <p className="mb-3 text-xs font-bold uppercase tracking-[0.18em] text-rouge-principal">
-          {intro.eyebrow}
-        </p>
-        <h1 className="mb-4 text-3xl font-black leading-tight tracking-tight sm:text-4xl">
-          {intro.title}
-        </h1>
-        <p className="mb-10 max-w-md text-[15px] leading-relaxed text-blanc-casse/70">
-          {intro.body}
-        </p>
-        <button
-          type="button"
-          onClick={() => setStarted(true)}
-          className="rounded-lg bg-rouge-principal px-8 py-4 text-[15px] font-bold tracking-wide text-blanc-casse transition-colors hover:bg-rouge-fonce active:scale-[0.98]"
-        >
-          Commencer
-        </button>
-        <Footer />
-      </div>
+      <Shell foot={<><button type="button" className="f-btn" onClick={start}>Commencer</button><p className="f-note">Moins de 2 minutes</p></>}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="f-face" src="/visage.webp" alt="Emmanuel" width={76} height={76} />
+        <h1>{intro.title}</h1>
+        <p className="f-sub">{intro.body}</p>
+      </Shell>
     );
   }
 
-  if (submitState === "done") {
+  // Jamais de réservation sur cet écran : on oriente, c'est tout.
+  if (state === "excluded") {
     return (
-      <div className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-6 py-16 text-center">
-        <span className="diamond mb-6" aria-hidden="true" />
-        <h1 className="mb-4 text-3xl font-black leading-tight tracking-tight sm:text-4xl">
-          {successTitle}
-        </h1>
-        <p className="mb-10 max-w-md text-[15px] leading-relaxed text-blanc-casse/70">
-          {successBody}
-        </p>
-        <a
-          href={prefilledCalendlyUrl}
-          className="rounded-lg bg-rouge-principal px-8 py-4 text-[15px] font-bold tracking-wide text-blanc-casse transition-colors hover:bg-rouge-fonce active:scale-[0.98]"
-        >
-          Réserver mon audit stratégique
-        </a>
-        <Footer />
-      </div>
+      <Shell onBack={() => setState("idle")}>
+        <h1>{exitScreen?.title ?? "Merci de me l'avoir dit"}</h1>
+        <p className="f-sub">{exitScreen?.body}</p>
+        <p className="f-sub">Parles-en à ton médecin. Si tu te sens très mal, appelle le 3114, c&rsquo;est gratuit et quelqu&rsquo;un répond jour et nuit.</p>
+      </Shell>
     );
   }
 
-  // Ecran d'exclusion dedie (ajoute 2026-09-01, critere TCA) : jamais de
-  // Calendly ici, jamais de "reserve ton appel quand meme". Le seul but est
-  // d'orienter vers un vrai professionnel de sante, sans jugement ni
-  // insistance commerciale.
-  if (submitState === "excluded") {
+  // Un enregistrement raté ne bloque jamais la réservation.
+  if (state === "done" || state === "error") {
+    const ko = state === "error";
     return (
-      <div className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-6 py-16 text-center">
-        <span className="diamond mb-6" aria-hidden="true" />
-        <h1 className="mb-4 text-3xl font-black leading-tight tracking-tight sm:text-4xl">
-          {exitScreen?.title ?? "Merci pour ta franchise"}
-        </h1>
-        <p className="mb-6 max-w-md text-[15px] leading-relaxed text-blanc-casse/70">
-          {exitScreen?.body ??
-            "Ce que tu décris mérite un accompagnement médical, pas un programme de musculation. Je préfère te le dire clairement plutôt que de te faire perdre du temps."}
-        </p>
-        <p className="mb-10 max-w-md text-[14px] leading-relaxed text-blanc-casse/55">
-          Parles-en à ton médecin traitant, ou appelle le 3114 (numéro national gratuit, disponible 24h/24, pour toute détresse psychologique, pas seulement en urgence).
-        </p>
-        <Footer />
-      </div>
+      <Shell foot={<>
+        <a className="f-btn" href={calendly}>Choisir mon créneau</a>
+        <p className="f-note">{ko ? <button type="button" onClick={send} disabled={isPending}>{isPending ? "Envoi…" : "Renvoyer mes réponses"}</button> : "30 minutes en visio, sans frais"}</p>
+      </>}>
+        <h1>{ko ? "Tes réponses sont pas parties" : successTitle}</h1>
+        <p className="f-sub">{ko ? "C'est un souci chez moi. Tu peux réserver quand même, on verra tout ça en direct." : successBody}</p>
+      </Shell>
     );
   }
 
-  // Ecran d'erreur dedie (prompt 14/15, section 1.4) : si l'enregistrement
-  // des reponses echoue, l'utilisateur n'est jamais bloque. Le lien
-  // Calendly reste propose directement ici, sans dependre d'un nouvel
-  // essai reussi, reserver l'appel compte plus que sauvegarder les
-  // reponses, donc l'un ne doit jamais bloquer l'autre.
-  if (submitState === "error") {
-    return (
-      <div className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-6 py-16 text-center">
-        <span className="diamond mb-6" aria-hidden="true" />
-        <h1 className="mb-4 text-3xl font-black leading-tight tracking-tight sm:text-4xl">
-          Petit problème technique
-        </h1>
-        <p className="mb-10 max-w-md text-[15px] leading-relaxed text-blanc-casse/70">
-          Tes réponses n&rsquo;ont pas pu être enregistrées, mais ça ne doit pas t&rsquo;empêcher de réserver ton audit stratégique. Tu peux aussi réessayer, ou nous écrire directement sur Instagram.
-        </p>
-        <div className="flex flex-col items-center gap-3">
-          <a
-            href={prefilledCalendlyUrl}
-            className="rounded-lg bg-rouge-principal px-8 py-4 text-[15px] font-bold tracking-wide text-blanc-casse transition-colors hover:bg-rouge-fonce active:scale-[0.98]"
-          >
-            Réserver mon audit quand même
-          </a>
-          <button
-            type="button"
-            onClick={() => setSubmitState("idle")}
-            className="text-sm font-medium text-blanc-casse/50 transition-colors hover:text-blanc-casse"
-          >
-            Réessayer l&rsquo;envoi
-          </button>
-        </div>
-        <Footer />
-      </div>
-    );
-  }
+  if (!q) return null;
+  const last = step === questions.length - 1;
+  const ready = q.type === "contact"
+    ? !!answers.prenom?.trim() && isEmail(answers.email ?? "") && (answers.telephone ?? "").replace(/\D/g, "").length >= 8
+    : !!answers[q.id]?.trim();
+  const next = () => (last ? send() : setStep(step + 1));
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-xl flex-col px-6 py-10">
-      <div className="mb-10 flex items-center gap-3">
-        <span className="text-xs font-bold tabular-nums tracking-wide text-blanc-casse/50">
-          {String(stepIndex + 1).padStart(2, "0")}/{String(total).padStart(2, "0")}
-        </span>
-        <div className="h-1 flex-1 overflow-hidden rounded-full bg-rouge-tres-fonce">
-          <div
-            className="h-full rounded-full bg-rouge-principal transition-all duration-300 ease-out"
-            style={{ width: `${((stepIndex + 1) / total) * 100}%` }}
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-1 flex-col justify-center">
-        <h2 className="mb-2 text-2xl font-black leading-tight tracking-tight sm:text-3xl">
-          {current.label}
-        </h2>
-        {current.helper ? (
-          <p className="mb-6 text-sm text-blanc-casse/60">{current.helper}</p>
-        ) : (
-          <div className="mb-6" />
-        )}
-
-        {current.type === "choice" ? (
-          <div className="flex flex-col gap-3" role="radiogroup" aria-label={current.label}>
-            {current.options.map((opt) => {
-              const selected = value === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => {
-                    setValue(current.id, opt.value);
-                  }}
-                  className={`rounded-lg border px-5 py-4 text-left text-[15px] font-medium transition-colors ${
-                    selected
-                      ? "border-rouge-principal bg-rouge-tres-fonce text-blanc-casse"
-                      : "border-rouge-principal/15 bg-rouge-tres-fonce/40 text-blanc-casse/80 hover:border-rouge-principal/40"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+    <Shell
+      progress={(step + 1) / questions.length}
+      onBack={() => setStep(step - 1)}
+      foot={q.type === "choice" ? undefined : (
+        <button type="submit" form="f-form" className="f-btn" disabled={!ready || isPending}>{isPending ? "Envoi…" : last ? "Voir les créneaux" : "Continuer"}</button>
+      )}
+    >
+      <form id="f-form" key={q.id} className="f-step" onSubmit={(e) => { e.preventDefault(); if (ready && !isPending) next(); }}>
+        <h1 id="f-q">{q.label}</h1>
+        {q.helper && <p className="f-sub">{q.helper}</p>}
+        {q.type === "choice" && (
+          <div className="f-opts" role="radiogroup" aria-labelledby="f-q">
+            {q.options.map((o) => (
+              <button key={o.value} type="button" role="radio" aria-checked={answers[q.id] === o.value} className="f-opt" onClick={() => choose(o.value)}>{o.label}</button>
+            ))}
           </div>
-        ) : current.type === "textarea" ? (
-          <textarea
-            autoFocus
-            value={value}
-            onChange={(e) => setValue(current.id, e.target.value)}
-            placeholder={current.placeholder}
-            rows={4}
-            className="w-full rounded-lg border border-rouge-principal/20 bg-rouge-tres-fonce/40 px-5 py-4 text-[16px] text-blanc-casse placeholder:text-blanc-casse/35 focus:border-rouge-principal focus:outline-none"
-          />
-        ) : (
-          <input
-            autoFocus
-            type={current.type === "tel" ? "tel" : current.type === "email" ? "email" : "text"}
-            inputMode={current.type === "tel" ? "tel" : current.type === "email" ? "email" : "text"}
-            value={value}
-            onChange={(e) => setValue(current.id, e.target.value)}
-            placeholder={current.placeholder}
-            className="w-full rounded-lg border border-rouge-principal/20 bg-rouge-tres-fonce/40 px-5 py-4 text-[16px] text-blanc-casse placeholder:text-blanc-casse/35 focus:border-rouge-principal focus:outline-none"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") goNext();
-            }}
-          />
         )}
-      </div>
-
-      <div className="mt-10 flex items-center justify-between gap-4">
-        <button
-          type="button"
-          onClick={goBack}
-          disabled={stepIndex === 0}
-          className="text-sm font-medium text-blanc-casse/50 transition-colors hover:text-blanc-casse disabled:opacity-0"
-        >
-          Retour
-        </button>
-        <button
-          type="button"
-          onClick={goNext}
-          disabled={!canAdvance || isPending}
-          className="rounded-lg bg-rouge-principal px-8 py-3.5 text-[15px] font-bold tracking-wide text-blanc-casse transition-colors hover:bg-rouge-fonce active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {isPending ? "Envoi..." : stepIndex === total - 1 ? "Envoyer" : "Suivant"}
-        </button>
-      </div>
-    </div>
+        {q.type === "textarea" && (
+          <div className="f-fields">
+            <textarea className="f-in" aria-labelledby="f-q" value={answers[q.id] ?? ""} onChange={(e) => set(q.id, e.target.value)} placeholder={q.placeholder} rows={4} maxLength={2000} />
+          </div>
+        )}
+        {q.type === "contact" && (
+          <div className="f-fields">
+            {CONTACT.map((f) => (
+              <input key={f.key} className="f-in" type={f.type} name={f.key} autoComplete={f.auto} autoCapitalize={f.key === "email" ? "none" : undefined}
+                aria-label={f.label} placeholder={f.label} value={answers[f.key] ?? ""} onChange={(e) => set(f.key, e.target.value)} maxLength={120} />
+            ))}
+          </div>
+        )}
+      </form>
+    </Shell>
   );
 }

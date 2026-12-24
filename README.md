@@ -1,5 +1,7 @@
 # EP Coaching, Formulaires de préqualification
 
+24/12/2026 : même habillage que le site (rose satin, Inter), 6 écrans, coordonnées en dernier, puis Calendly pré-rempli. Les valeurs des réponses sont lues par `lib/prequal-inbox.ts` dans ep-coaching-app : ne pas les renommer.
+
 Next.js (App Router), déployé sur Vercel à `ep-coaching-formulaires.vercel.app`.
 
 ## Contexte important (prompt 13/15, mis à jour au 14/15)
